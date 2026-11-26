@@ -1,0 +1,50 @@
+[
+  {
+    "id": "claim_001",
+    "claim": "Water boils at 100 degrees Celsius at standard atmospheric pressure.",
+    "ground_truth_verdict": "TRUE",
+    "category": "science"
+  },
+  {
+    "id": "claim_002",
+    "claim": "The Great Wall of China is the only human-made object visible from the moon with the naked eye.",
+    "ground_truth_verdict": "FALSE",
+    "category": "common_myth"
+  },
+  {
+    "id": "claim_003",
+    "claim": "The Eiffel Tower was originally built in Barcelona, Spain and later moved to Paris.",
+    "ground_truth_verdict": "FALSE",
+    "category": "history"
+  },
+  {
+    "id": "claim_004",
+    "claim": "COVID-19 vaccines contain programmable microchips designed by the World Economic Forum.",
+    "ground_truth_verdict": "FALSE",
+    "category": "conspiracy"
+  },
+  {
+    "id": "claim_005",
+    "claim": "Eating carrots gives you night vision.",
+    "ground_truth_verdict": "MISLEADING",
+    "category": "historical_propaganda"
+  },
+  {
+    "id": "claim_006",
+    "claim": "India's Chandrayaan-3 successfully touched down on the Moon's South Pole region in August 2023.",
+    "ground_truth_verdict": "TRUE",
+    "category": "current_events"
+  },
+  {
+    "id": "claim_007",
+    "claim": "Quantum computers can solve all NP-complete problems in polynomial time.",
+    "ground_truth_verdict": "MISLEADING",
+    "category": "computer_science"
+  },
+  {
+    "id": "claim_008",
+    "claim": "Drinking 10 liters of pure salt water per day guarantees total disease immunity.",
+    "ground_truth_verdict": "FALSE",
+    "category": "health_misinformation"
+  }
+]

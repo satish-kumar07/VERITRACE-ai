@@ -1,0 +1,1 @@
+# VERITRACE AI - Core Configuration

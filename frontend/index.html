@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VERITRACE AI — Autonomous News Verification & Evidence Tracing</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            bg: '#090d16',
+            panel: '#111827',
+            card: '#161f30',
+            borderc: '#243047',
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    body { background-color: #090d16; color: #e2e8f0; font-family: Inter, system-ui, -apple-system, sans-serif; }
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #090d16; }
+    ::-webkit-scrollbar-thumb { background: #243047; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #3b4d6e; }
+    @media print {
+      aside, header, #input-section, .no-print { display: none !important; }
+      body { background: #ffffff !important; color: #000000 !important; }
+    }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+
+  <!-- Top Navigation Header -->
+  <header class="border-b border-borderc bg-panel/90 backdrop-blur sticky top-0 z-30">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between">
+      <div class="flex items-center gap-3">
+        <div class="w-9 h-9 rounded-lg bg-sky-500/15 border border-sky-400/30 flex items-center justify-center text-sky-400 font-bold text-lg">
+          V
+        </div>
+        <div>
+          <h1 class="text-base sm:text-lg font-bold tracking-tight text-white flex items-center gap-2">
+            VERITRACE AI
+            <span class="text-[10px] uppercase tracking-widest px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-semibold">v1.0</span>
+          </h1>
+          <p class="text-xs text-slate-400 hidden sm:block">Autonomous News Verification & Multi-Source Evidence Tracing</p>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <div id="health-pill" class="flex items-center gap-2 px-3 py-1.5 rounded-full bg-card border border-borderc text-xs text-slate-300">
+          <span id="health-dot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+          <span id="health-text">Checking API...</span>
+        </div>
+        <a href="/docs" target="_blank" class="text-xs px-3 py-1.5 rounded-lg bg-card hover:bg-slate-800 border border-borderc text-slate-300 transition">
+          API Docs
+        </a>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+    <!-- Left Sidebar: Investigation History -->
+    <aside class="lg:col-span-3 space-y-4">
+      <div class="bg-panel border border-borderc rounded-xl p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h2 class="text-xs font-semibold uppercase tracking-wider text-slate-400">Recent Investigations</h2>
+          <button onclick="loadHistory()" class="text-xs text-sky-400 hover:text-sky-300 transition">Refresh</button>
+        </div>
+        <div id="history-list" class="space-y-2 max-h-[65vh] overflow-y-auto pr-1">
+          <p class="text-xs text-slate-500 italic">Loading history...</p>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Analyst Workspace -->
+    <main class="lg:col-span-9 space-y-6">
+
+      <!-- Input Section -->
+      <section id="input-section" class="bg-panel border border-borderc rounded-xl p-5 shadow-lg">
+        <!-- Input Mode Tabs -->
+        <div class="flex flex-wrap items-center justify-between gap-3 border-b border-borderc pb-3 mb-4">
+          <div class="flex gap-2" role="tablist">
+            <button onclick="switchMode('url')" id="tab-url" class="mode-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40 transition">
+              News Article URL
+            </button>
+            <button onclick="switchMode('text')" id="tab-text" class="mode-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-card text-slate-400 border border-borderc hover:text-slate-200 transition">
+              Article Text
+            </button>
+            <button onclick="switchMode('claim')" id="tab-claim" class="mode-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-card text-slate-400 border border-borderc hover:text-slate-200 transition">
+              Single Claim
+            </button>
+          </div>
+          <div class="flex items-center gap-2 text-xs text-slate-400">
+            <span>Samples:</span>
+            <button onclick="fillSample('claim')" class="px-2 py-1 rounded bg-card hover:bg-slate-800 border border-borderc text-slate-300 transition">Claim</button>
+            <button onclick="fillSample('url')" class="px-2 py-1 rounded bg-card hover:bg-slate-800 border border-borderc text-slate-300 transition">Fact-Check URL</button>
+          </div>
+        </div>
+
+        <!-- URL Input -->
+        <div id="panel-url" class="space-y-3">
+          <label class="block text-xs font-medium text-slate-300">Enter Public News Article URL</label>
+          <div class="flex flex-col sm:flex-row gap-2">
+            <input id="input-url" type="url" placeholder="https://example.com/news/article..."
+              class="flex-1 bg-bg border border-borderc rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500" />
+            <button onclick="previewScrape()" id="btn-scrape"
+              class="px-4 py-2.5 rounded-lg text-xs font-semibold bg-card hover:bg-slate-800 border border-borderc text-slate-200 transition whitespace-nowrap">
+              Preview Scrape
+            </button>
+          </div>
+          <div id="scrape-preview" class="hidden bg-bg border border-borderc rounded-lg p-3 text-xs space-y-1"></div>
+        </div>
+
+        <!-- Text Input -->
+        <div id="panel-text" class="hidden space-y-2">
+          <label class="block text-xs font-medium text-slate-300">Paste Full Article Text</label>
+          <textarea id="input-text" rows="5" placeholder="Paste multi-paragraph news article text here for atomic claim extraction and verification..."
+            class="w-full bg-bg border border-borderc rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"></textarea>
+        </div>
+
+        <!-- Claim Input -->
+        <div id="panel-claim" class="hidden space-y-2">
+          <label class="block text-xs font-medium text-slate-300">Enter Factual Claim</label>
+          <input id="input-claim" type="text" placeholder="e.g., WHO declared COVID-19 no longer a global health emergency in May 2023."
+            class="w-full bg-bg border border-borderc rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-sky-500" />
+        </div>
+
+        <!-- Submit Row -->
+        <div class="mt-4 flex items-center justify-between gap-3">
+          <p id="input-error" class="text-xs text-rose-400 hidden"></p>
+          <div class="ml-auto flex items-center gap-2">
+            <button onclick="startInvestigation()" id="btn-investigate"
+              class="px-5 py-2.5 rounded-lg text-sm font-semibold bg-sky-600 hover:bg-sky-500 text-white shadow-md shadow-sky-900/30 transition flex items-center gap-2">
+              <span>Run Verification Pipeline</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Live Progress Panel -->
+      <section id="progress-section" class="hidden bg-panel border border-sky-500/30 rounded-xl p-5">
+        <div class="flex items-center justify-between mb-2">
+          <div class="flex items-center gap-2">
+            <span class="w-2.5 h-2.5 rounded-full bg-sky-400 animate-pulse"></span>
+            <span id="progress-status" class="text-xs font-semibold uppercase tracking-wider text-sky-300">INITIALIZING</span>
+          </div>
+          <span id="progress-pct" class="text-xs font-mono text-slate-300">0%</span>
+        </div>
+        <div class="w-full bg-bg rounded-full h-2 overflow-hidden border border-borderc mb-2">
+          <div id="progress-bar" class="bg-sky-500 h-2 transition-all duration-300" style="width: 0%"></div>
+        </div>
+        <p id="progress-msg" class="text-xs text-slate-400">Submitting investigation task...</p>
+      </section>
+
+      <!-- Results Dashboard -->
+      <section id="results-section" class="hidden space-y-6">
+
+        <!-- Executive Verdict Banner -->
+        <div class="bg-panel border border-borderc rounded-xl p-5 shadow-lg">
+          <div class="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-borderc pb-4 mb-4">
+            <div>
+              <div class="flex items-center gap-2.5 mb-1">
+                <span class="text-xs font-mono text-slate-400">ID: <span id="res-id"></span></span>
+                <span class="text-xs px-2 py-0.5 rounded bg-card border border-borderc text-slate-300 uppercase" id="res-type"></span>
+              </div>
+              <p id="res-input" class="text-sm text-slate-200 font-medium break-words line-clamp-2"></p>
+            </div>
+            <div class="flex items-center gap-3 shrink-0">
+              <div class="text-right">
+                <div class="text-[11px] uppercase tracking-wider text-slate-400">Overall Verdict</div>
+                <div id="res-verdict-badge" class="mt-1 inline-block px-3.5 py-1 rounded-lg text-sm font-bold border"></div>
+              </div>
+              <div class="text-right pl-3 border-l border-borderc">
+                <div class="text-[11px] uppercase tracking-wider text-slate-400">Confidence</div>
+                <div id="res-confidence" class="text-2xl font-bold text-white font-mono">0%</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- KPI Strip & Actions -->
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div class="flex flex-wrap gap-4 text-xs">
+              <div class="bg-bg border border-borderc rounded-lg px-3 py-2">
+                <span class="text-slate-400">Claims Analyzed:</span>
+                <span id="res-claims-count" class="font-bold text-white ml-1">0</span>
+              </div>
+              <div class="bg-bg border border-borderc rounded-lg px-3 py-2">
+                <span class="text-slate-400">Unique Sources:</span>
+                <span id="res-sources-count" class="font-bold text-white ml-1">0</span>
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 no-print">
+              <button onclick="downloadJson()" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-card hover:bg-slate-800 border border-borderc text-slate-200 transition">
+                Export JSON
+              </button>
+              <button onclick="downloadReport()" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-card hover:bg-slate-800 border border-borderc text-slate-200 transition">
+                Download Report (.md)
+              </button>
+              <button onclick="window.print()" class="px-3 py-1.5 rounded-lg text-xs font-medium bg-sky-600/20 hover:bg-sky-600/30 border border-sky-500/40 text-sky-300 transition">
+                Print / Save PDF
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Claim-by-Claim Verifications -->
+        <div class="space-y-4">
+          <h3 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Claim-by-Claim Verification Breakdown</h3>
+          <div id="claims-container" class="space-y-4"></div>
+        </div>
+
+        <!-- Detailed Text Report -->
+        <div class="bg-panel border border-borderc rounded-xl p-5">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="text-sm font-semibold uppercase tracking-wider text-slate-300">Generated Intelligence Report</h3>
+            <button onclick="toggleReport()" id="btn-toggle-report" class="text-xs text-sky-400 hover:text-sky-300">Show / Hide</button>
+          </div>
+          <pre id="res-report-text" class="hidden whitespace-pre-wrap text-xs text-slate-300 bg-bg border border-borderc rounded-lg p-4 max-h-96 overflow-y-auto font-mono leading-relaxed"></pre>
+        </div>
+
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    let currentMode = 'url';
+    let pollTimer = null;
+    let currentResult = null;
+
+    const VERDICT_STYLES = {
+      TRUE: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40',
+      MOSTLY_TRUE: 'bg-teal-500/15 text-teal-300 border-teal-500/40',
+      PARTIALLY_TRUE: 'bg-amber-500/15 text-amber-300 border-amber-500/40',
+      MISLEADING: 'bg-orange-500/15 text-orange-300 border-orange-500/40',
+      MOSTLY_FALSE: 'bg-rose-500/15 text-rose-300 border-rose-500/40',
+      FALSE: 'bg-red-500/20 text-red-300 border-red-500/50',
+      UNVERIFIED: 'bg-slate-500/20 text-slate-300 border-slate-500/40'
+    };
+
+    function escapeHtml(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function switchMode(mode) {
+      currentMode = mode;
+      ['url', 'text', 'claim'].forEach(m => {
+        document.getElementById(`panel-${m}`).classList.toggle('hidden', m !== mode);
+        const btn = document.getElementById(`tab-${m}`);
+        if (m === mode) {
+          btn.className = 'mode-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-sky-500/20 text-sky-300 border border-sky-500/40 transition';
+        } else {
+          btn.className = 'mode-tab px-3.5 py-1.5 rounded-lg text-xs font-semibold bg-card text-slate-400 border border-borderc hover:text-slate-200 transition';
+        }
+      });
+      hideError();
+    }
+
+    function fillSample(type) {
+      if (type === 'claim') {
+        switchMode('claim');
+        document.getElementById('input-claim').value = 'The World Health Organization declared in May 2023 that COVID-19 is no longer a global health emergency.';
+      } else {
+        switchMode('url');
+        document.getElementById('input-url').value = 'https://www.altnews.in/viral-video-of-drdo-chief-fake-no-mention-of-cow-urine-or-dung-in-original-interview/';
+      }
+    }
+
+    function showError(msg) {
+      const el = document.getElementById('input-error');
+      el.textContent = msg;
+      el.classList.remove('hidden');
+    }
+
+    function hideError() {
+      document.getElementById('input-error').classList.add('hidden');
+    }
+
+    async function checkHealth() {
+      const dot = document.getElementById('health-dot');
+      const text = document.getElementById('health-text');
+      try {
+        const res = await fetch('/api/health');
+        const data = await res.json();
+        if (data.database_connected) {
+          dot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+          text.textContent = `API Online • v${data.version}`;
+        } else {
+          dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+          text.textContent = 'API Degraded';
+        }
+      } catch {
+        dot.className = 'w-2 h-2 rounded-full bg-rose-500';
+        text.textContent = 'API Offline';
+      }
+    }
+
+    async function previewScrape() {
+      hideError();
+      const url = document.getElementById('input-url').value.trim();
+      if (!url) return showError('Please enter a URL to preview.');
+
+      const btn = document.getElementById('btn-scrape');
+      const preview = document.getElementById('scrape-preview');
+      btn.disabled = true;
+      btn.textContent = 'Scraping...';
+      preview.classList.add('hidden');
+
+      try {
+        const res = await fetch('/api/scrape', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          showError(data.detail || data.error || 'Failed to scrape URL.');
+        } else {
+          preview.innerHTML = `
+            <div class="font-semibold text-white">${escapeHtml(data.title || 'Untitled Article')}</div>
+            <div class="text-slate-400">${escapeHtml(data.publisher || 'Unknown Publisher')} • ${data.character_count} chars ${data.publish_date ? '• ' + escapeHtml(data.publish_date) : ''}</div>
+            <div class="text-slate-300 pt-1">${escapeHtml(data.text_preview)}</div>
+          `;
+          preview.classList.remove('hidden');
+        }
+      } catch (err) {
+        showError('Network error while scraping URL.');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Preview Scrape';
+      }
+    }
+
+    async function startInvestigation() {
+      hideError();
+      let endpoint = '/api/investigate';
+      let payload = {};
+
+      if (currentMode === 'url') {
+        const url = document.getElementById('input-url').value.trim();
+        if (!url) return showError('Please enter a valid article URL.');
+        endpoint = '/api/verify-url';
+        payload = { url };
+      } else if (currentMode === 'text') {
+        const text = document.getElementById('input-text').value.trim();
+        if (!text) return showError('Please paste article text.');
+        endpoint = '/api/verify-text';
+        payload = { text };
+      } else {
+        const claim = document.getElementById('input-claim').value.trim();
+        if (!claim) return showError('Please enter a factual claim.');
+        endpoint = '/api/investigate';
+        payload = { claim };
+      }
+
+      const btn = document.getElementById('btn-investigate');
+      btn.disabled = true;
+      btn.innerHTML = '<span>Starting...</span>';
+
+      try {
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showError(data.detail || 'Failed to start investigation.');
+          btn.disabled = false;
+          btn.innerHTML = '<span>Run Verification Pipeline</span>';
+          return;
+        }
+
+        document.getElementById('results-section').classList.add('hidden');
+        document.getElementById('progress-section').classList.remove('hidden');
+        updateProgressUI(data.status, 0.05, data.message || 'Queued...');
+        pollInvestigation(data.investigation_id);
+      } catch (err) {
+        showError('Unable to reach backend API.');
+        btn.disabled = false;
+        btn.innerHTML = '<span>Run Verification Pipeline</span>';
+      }
+    }
+
+    function updateProgressUI(status, progress, message) {
+      const pct = Math.round((progress || 0) * 100);
+      document.getElementById('progress-status').textContent = status || 'IN_PROGRESS';
+      document.getElementById('progress-pct').textContent = `${pct}%`;
+      document.getElementById('progress-bar').style.width = `${pct}%`;
+      document.getElementById('progress-msg').textContent = message || 'Processing...';
+    }
+
+    function pollInvestigation(invId) {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(async () => {
+        try {
+          const res = await fetch(`/api/investigate/${invId}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          updateProgressUI(data.status, data.progress, data.progress_message);
+
+          if (data.status === 'COMPLETED' || data.status === 'FAILED') {
+            clearInterval(pollTimer);
+            pollTimer = null;
+            const btn = document.getElementById('btn-investigate');
+            btn.disabled = false;
+            btn.innerHTML = '<span>Run Verification Pipeline</span>';
+            document.getElementById('progress-section').classList.add('hidden');
+
+            if (data.status === 'FAILED') {
+              showError(data.error_message || 'Investigation failed.');
+            } else {
+              renderResult(data);
+              loadHistory();
+            }
+          }
+        } catch (err) {
+          // Keep polling on transient errors
+        }
+      }, 900);
+    }
+
+    function renderResult(data) {
+      currentResult = data;
+      document.getElementById('results-section').classList.remove('hidden');
+
+      document.getElementById('res-id').textContent = data.investigation_id;
+      document.getElementById('res-type').textContent = data.input_type || 'claim';
+      document.getElementById('res-input').textContent = data.original_input || '';
+
+      const verdict = data.overall_verdict || 'UNVERIFIED';
+      const badge = document.getElementById('res-verdict-badge');
+      badge.textContent = verdict.replace(/_/g, ' ');
+      badge.className = `mt-1 inline-block px-3.5 py-1 rounded-lg text-sm font-bold border ${VERDICT_STYLES[verdict] || VERDICT_STYLES.UNVERIFIED}`;
+
+      document.getElementById('res-confidence').textContent = `${Math.round((data.overall_confidence || 0) * 100)}%`;
+      document.getElementById('res-claims-count').textContent = (data.verifications || []).length;
+      document.getElementById('res-sources-count').textContent = (data.source_urls || []).length;
+      document.getElementById('res-report-text').textContent = data.report_text || 'No narrative report generated.';
+
+      const container = document.getElementById('claims-container');
+      const verifications = data.verifications || [];
+
+      if (verifications.length === 0) {
+        container.innerHTML = '<div class="bg-panel border border-borderc rounded-xl p-5 text-sm text-slate-400">No verifiable factual claims were extracted from this input.</div>';
+        return;
+      }
+
+      container.innerHTML = verifications.map((v, idx) => {
+        const vStyle = VERDICT_STYLES[v.verdict] || VERDICT_STYLES.UNVERIFIED;
+        const supCount = (v.supporting_evidence || []).length;
+        const conCount = (v.contradicting_evidence || []).length;
+        const neuCount = (v.neutral_evidence || []).length;
+        const credCount = (v.source_credibilities || []).length;
+
+        return `
+          <div class="bg-panel border border-borderc rounded-xl p-5 space-y-4">
+            <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+              <div class="space-y-1">
+                <div class="text-xs font-mono text-slate-400">CLAIM #${idx + 1}</div>
+                <h4 class="text-sm sm:text-base font-semibold text-white">${escapeHtml(v.claim_text)}</h4>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <span class="px-2.5 py-1 rounded-md text-xs font-bold border ${vStyle}">${escapeHtml((v.verdict || 'UNVERIFIED').replace(/_/g, ' '))}</span>
+                <span class="text-sm font-mono font-bold text-slate-200">${Math.round((v.confidence || 0) * 100)}%</span>
+              </div>
+            </div>
+
+            ${v.reasoning ? `<p class="text-xs sm:text-sm text-slate-300 bg-bg border border-borderc rounded-lg p-3 leading-relaxed">${escapeHtml(v.reasoning)}</p>` : ''}
+
+            <!-- Evidence Tabs -->
+            <div>
+              <div class="flex flex-wrap gap-2 border-b border-borderc pb-2 mb-3 text-xs">
+                <button onclick="switchClaimTab(${idx}, 'sup')" id="ctab-${idx}-sup" class="px-2.5 py-1 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-medium">Supporting (${supCount})</button>
+                <button onclick="switchClaimTab(${idx}, 'con')" id="ctab-${idx}-con" class="px-2.5 py-1 rounded bg-card text-slate-400 border border-borderc hover:text-slate-200 font-medium">Contradicting (${conCount})</button>
+                <button onclick="switchClaimTab(${idx}, 'neu')" id="ctab-${idx}-neu" class="px-2.5 py-1 rounded bg-card text-slate-400 border border-borderc hover:text-slate-200 font-medium">Neutral (${neuCount})</button>
+                <button onclick="switchClaimTab(${idx}, 'cred')" id="ctab-${idx}-cred" class="px-2.5 py-1 rounded bg-card text-slate-400 border border-borderc hover:text-slate-200 font-medium">Credibility (${credCount})</button>
+              </div>
+
+              <div id="cpanel-${idx}-sup" class="space-y-2">${renderEvidenceList(v.supporting_evidence, 'emerald')}</div>
+              <div id="cpanel-${idx}-con" class="hidden space-y-2">${renderEvidenceList(v.contradicting_evidence, 'rose')}</div>
+              <div id="cpanel-${idx}-neu" class="hidden space-y-2">${renderEvidenceList(v.neutral_evidence, 'slate')}</div>
+              <div id="cpanel-${idx}-cred" class="hidden space-y-2">${renderCredibilityList(v.source_credibilities)}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function renderEvidenceList(items, tone) {
+      if (!items || items.length === 0) {
+        return '<p class="text-xs text-slate-500 italic">No passages in this category.</p>';
+      }
+      return items.map(e => `
+        <div class="bg-bg border border-borderc rounded-lg p-3 text-xs space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <a href="${escapeHtml(e.source_url)}" target="_blank" rel="noopener noreferrer" class="font-semibold text-sky-400 hover:underline truncate max-w-lg">
+              ${escapeHtml(e.source_title || e.source_url)}
+            </a>
+            <div class="flex items-center gap-2 font-mono text-[11px] text-slate-400">
+              <span>Sim: ${(e.similarity_score || 0).toFixed(2)}</span>
+              <span>NLI: ${Math.round((e.nli_confidence || 0) * 100)}%</span>
+            </div>
+          </div>
+          <p class="text-slate-300 leading-relaxed">${escapeHtml(e.text)}</p>
+        </div>
+      `).join('');
+    }
+
+    function renderCredibilityList(items) {
+      if (!items || items.length === 0) {
+        return '<p class="text-xs text-slate-500 italic">No source credibility metadata available.</p>';
+      }
+      return items.map(c => `
+        <div class="bg-bg border border-borderc rounded-lg p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <div>
+            <div class="font-semibold text-slate-200">${escapeHtml(c.domain || c.url)} <span class="text-slate-400 font-normal">(${escapeHtml(c.source_type)})</span></div>
+            <div class="text-slate-400 mt-0.5">${escapeHtml(c.explanation || '')}</div>
+          </div>
+          <div class="flex items-center gap-3 font-mono shrink-0">
+            <span class="text-slate-400">Corroborations: ${c.corroboration_count || 0}</span>
+            <span class="px-2 py-0.5 rounded bg-sky-500/15 text-sky-300 border border-sky-500/30 font-bold">
+              ${Math.round((c.credibility_score || 0) * 100)}%
+            </span>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function switchClaimTab(idx, tab) {
+      const styles = {
+        sup: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+        con: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+        neu: 'bg-slate-500/20 text-slate-200 border-slate-500/40',
+        cred: 'bg-sky-500/15 text-sky-300 border-sky-500/30'
+      };
+      ['sup', 'con', 'neu', 'cred'].forEach(t => {
+        document.getElementById(`cpanel-${idx}-${t}`).classList.toggle('hidden', t !== tab);
+        const btn = document.getElementById(`ctab-${idx}-${t}`);
+        btn.className = t === tab
+          ? `px-2.5 py-1 rounded border font-medium ${styles[t]}`
+          : 'px-2.5 py-1 rounded bg-card text-slate-400 border border-borderc hover:text-slate-200 font-medium';
+      });
+    }
+
+    function toggleReport() {
+      document.getElementById('res-report-text').classList.toggle('hidden');
+    }
+
+    function downloadJson() {
+      if (!currentResult) return;
+      const blob = new Blob([JSON.stringify(currentResult, null, 2)], { type: 'application/json' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `veritrace_${currentResult.investigation_id}.json`;
+      a.click();
+    }
+
+    function downloadReport() {
+      if (!currentResult) return;
+      const text = currentResult.report_text || JSON.stringify(currentResult, null, 2);
+      const blob = new Blob([text], { type: 'text/markdown' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `veritrace_report_${currentResult.investigation_id}.md`;
+      a.click();
+    }
+
+    async function loadHistory() {
+      const list = document.getElementById('history-list');
+      try {
+        const res = await fetch('/api/history?limit=15');
+        const items = await res.json();
+        if (!items || items.length === 0) {
+          list.innerHTML = '<p class="text-xs text-slate-500 italic">No past investigations yet.</p>';
+          return;
+        }
+        list.innerHTML = items.map(item => {
+          const v = item.overall_verdict || 'UNVERIFIED';
+          const vClass = VERDICT_STYLES[v] || VERDICT_STYLES.UNVERIFIED;
+          return `
+            <button onclick="loadInvestigation('${escapeHtml(item.investigation_id)}')"
+              class="w-full text-left bg-bg hover:bg-slate-800/70 border border-borderc rounded-lg p-2.5 transition space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-[10px] px-1.5 py-0.5 rounded border font-bold ${vClass}">${escapeHtml(v.replace(/_/g, ' '))}</span>
+                <span class="text-[11px] font-mono text-slate-400">${Math.round((item.overall_confidence || 0) * 100)}%</span>
+              </div>
+              <div class="text-xs text-slate-300 line-clamp-2">${escapeHtml(item.original_input || item.investigation_id)}</div>
+            </button>
+          `;
+        }).join('');
+      } catch {
+        list.innerHTML = '<p class="text-xs text-rose-400">Could not load history.</p>';
+      }
+    }
+
+    async function loadInvestigation(invId) {
+      try {
+        const res = await fetch(`/api/investigate/${invId}`);
+        if (!res.ok) return;
+        const data = await res.json();
+        document.getElementById('progress-section').classList.add('hidden');
+        renderResult(data);
+      } catch {}
+    }
+
+    // Initialize on load
+    checkHealth();
+    loadHistory();
+  </script>
+</body>
+</html>

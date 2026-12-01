@@ -1,7 +1,9 @@
 """FastAPI application entry point for VERITRACE AI."""
 from contextlib import asynccontextmanager
+from pathlib import Path
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from app.core.config import settings
 from app.core.logging import get_logger
@@ -43,8 +45,23 @@ app.add_middleware(
 app.include_router(router)
 
 
-@app.get("/")
-async def root():
+FRONTEND_INDEX = Path(__file__).resolve().parents[2] / "frontend" / "index.html"
+
+
+@app.get("/", include_in_schema=False)
+async def serve_frontend():
+    if FRONTEND_INDEX.exists():
+        return FileResponse(FRONTEND_INDEX)
+    return {
+        "app": settings.APP_NAME,
+        "version": settings.APP_VERSION,
+        "status": "online",
+        "docs": "/docs",
+    }
+
+
+@app.get("/api/info")
+async def api_info():
     return {
         "app": settings.APP_NAME,
         "version": settings.APP_VERSION,

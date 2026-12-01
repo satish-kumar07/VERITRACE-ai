@@ -10,44 +10,57 @@ logger = get_logger(__name__)
 
 
 async def generate_queries(claim: AtomicClaim) -> List[SearchQuery]:
-    """Generate high-precision search queries instantly."""
-    # If claim already has search queries extracted, use them directly
+    """Generate high-precision search queries preserving named entities and numbers."""
     if claim.search_queries:
         return [
             SearchQuery(claim_id=claim.id, query_text=q[:100], query_type="general")
             for q in claim.search_queries[:settings.MAX_SEARCH_QUERIES_PER_CLAIM]
         ]
 
-    # Synthesize concise, high-yield search queries
     clean_text = claim.text.strip().replace('"', '').replace("'", "")
     clean_text = re.sub(r'\s+', ' ', clean_text)
 
-    queries: List[SearchQuery] = []
+    stop_words = {
+        "that", "with", "this", "from", "were", "been", "have", "about",
+        "which", "their", "there", "former", "after", "before", "under",
+        "over", "into", "while", "where", "when", "what", "will", "would",
+    }
 
-    words = [w for w in clean_text.split() if len(w) > 3 and w.lower() not in (
-        "that", "with", "this", "from", "were", "been", "have", "about", "which", "their", "there"
-    )]
-    short_keyword_phrase = " ".join(words[:6])
+    # Extract proper-noun entities if not already populated on the claim
+    entities = list(claim.entities) if claim.entities else re.findall(r'\b[A-Z][a-zA-Z0-9-]+(?:\s+[A-Z][a-zA-Z0-9-]+)*', clean_text)
+    entity_tokens = []
+    for ent in entities:
+        for tok in ent.split():
+            if tok not in entity_tokens and tok.lower() not in stop_words:
+                entity_tokens.append(tok)
 
-    if short_keyword_phrase:
-        queries.append(SearchQuery(
+    # Prioritize numbers + capitalized entities + remaining content words
+    numbers = re.findall(r'\b\d+(?:[.,-]\d+)?(?:-\w+)?\b', clean_text)
+    content_words = [
+        w.strip(".,;:!?()") for w in clean_text.split()
+        if len(w.strip(".,;:!?()")) > 3 and w.lower() not in stop_words
+    ]
+
+    prioritized: List[str] = []
+    for tok in entity_tokens + numbers + content_words:
+        clean_tok = tok.strip(".,;:!?()")
+        if clean_tok and clean_tok.lower() not in {p.lower() for p in prioritized}:
+            prioritized.append(clean_tok)
+
+    direct_query = " ".join(prioritized[:7]) or clean_text[:70]
+    fact_check_core = " ".join(prioritized[:5]) or direct_query
+
+    queries: List[SearchQuery] = [
+        SearchQuery(
             claim_id=claim.id,
-            query_text=f"fact check {short_keyword_phrase}",
+            query_text=direct_query,
+            query_type="supporting",
+        ),
+        SearchQuery(
+            claim_id=claim.id,
+            query_text=f"{fact_check_core} fact check",
             query_type="contradicting",
-        ))
-
-    if claim.entities:
-        entity_q = " ".join(claim.entities[:3])
-        queries.append(SearchQuery(
-            claim_id=claim.id,
-            query_text=f"{entity_q} fact check",
-            query_type="general",
-        ))
-
-    queries.append(SearchQuery(
-        claim_id=claim.id,
-        query_text=short_keyword_phrase if short_keyword_phrase else clean_text[:60],
-        query_type="supporting",
-    ))
+        ),
+    ]
 
     return queries[:settings.MAX_SEARCH_QUERIES_PER_CLAIM]

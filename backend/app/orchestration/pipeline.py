@@ -162,38 +162,57 @@ async def step_generate_queries(state: PipelineState) -> PipelineState:
 
 
 async def step_web_research(state: PipelineState) -> PipelineState:
-    """Step 4 – Execute web searches and retrieve source articles."""
+    """Step 4 – Execute web searches concurrently and retrieve source articles."""
     await _update_progress(
-        state, InvestigationStatus.RESEARCHING, 0.30, "Searching the web..."
+        state, InvestigationStatus.RESEARCHING, 0.30, "Searching the web concurrently..."
     )
 
-    all_articles = []
-    total_queries = len(state.search_queries)
+    # Deduplicate queries by normalized text to avoid redundant searches
+    seen_q = set()
+    unique_queries = []
+    for q in state.search_queries:
+        norm = q.query_text.strip().lower()
+        if norm and norm not in seen_q:
+            seen_q.add(norm)
+            unique_queries.append(q)
 
-    for i, query in enumerate(state.search_queries):
-        progress = 0.30 + (0.20 * (i / max(total_queries, 1)))
-        await _update_progress(
-            state,
-            InvestigationStatus.RESEARCHING,
-            progress,
-            f"Searching: {query.query_text[:50]}...",
-        )
+    total_queries = len(unique_queries)
+    if total_queries == 0:
+        return state
 
-        try:
-            articles = await search_and_extract(
-                query.query_text,
-                max_results=5,
-                extract_content=True,
-            )
-            all_articles.extend(articles)
-        except Exception as e:
-            logger.warning(
-                f"Search failed for query '{query.query_text}': {e}"
-            )
-            state.errors.append(f"Search failed: {query.query_text[:50]}")
+    query_sem = asyncio.Semaphore(4)
+    scrape_sem = asyncio.Semaphore(8)
+    scraped_cache: Dict[str, Optional[object]] = {}
+    completed = 0
 
-        # Basic rate-limiting
-        await asyncio.sleep(0.5)
+    async def _run_query(query):
+        nonlocal completed
+        async with query_sem:
+            try:
+                articles = await search_and_extract(
+                    query.query_text,
+                    max_results=settings.SEARCH_MAX_RESULTS,
+                    extract_content=True,
+                    scraped_cache=scraped_cache,
+                    scrape_semaphore=scrape_sem,
+                )
+                return articles
+            except Exception as e:
+                logger.warning(f"Search failed for query '{query.query_text}': {e}")
+                state.errors.append(f"Search failed: {query.query_text[:50]}")
+                return []
+            finally:
+                completed += 1
+                progress = 0.30 + (0.20 * (completed / max(total_queries, 1)))
+                await _update_progress(
+                    state,
+                    InvestigationStatus.RESEARCHING,
+                    progress,
+                    f"Researched {completed}/{total_queries}: {query.query_text[:40]}...",
+                )
+
+    results = await asyncio.gather(*[_run_query(q) for q in unique_queries])
+    all_articles = [a for batch in results for a in batch]
 
     # Deduplicate articles
     state.source_articles = await deduplicate_articles(all_articles)
@@ -214,30 +233,31 @@ async def step_evidence_retrieval(state: PipelineState) -> PipelineState:
         "Building evidence index...",
     )
 
-    # Chunk all retrieved articles
-    all_chunks = []
-    for article in state.source_articles:
-        chunks = chunk_article(article)
-        all_chunks.extend(chunks)
+    def _build_and_retrieve():
+        all_chunks = []
+        for article in state.source_articles:
+            all_chunks.extend(chunk_article(article))
+        if not all_chunks:
+            return []
+        retriever = EvidenceRetriever()
+        retriever.build_index(all_chunks)
+        all_evidence = []
+        for claim in state.claims:
+            all_evidence.extend(
+                retriever.retrieve_for_claim(
+                    claim.text,
+                    claim.id,
+                    top_k=settings.MAX_EVIDENCE_PER_CLAIM,
+                )
+            )
+        return all_evidence
 
-    if not all_chunks:
+    all_evidence = await asyncio.to_thread(_build_and_retrieve)
+    if not all_evidence:
         state.errors.append(
             "No evidence chunks could be created from retrieved articles."
         )
         return state
-
-    # Build FAISS index and retrieve relevant evidence for each claim
-    retriever = EvidenceRetriever()
-    retriever.build_index(all_chunks)
-
-    all_evidence = []
-    for claim in state.claims:
-        evidence = retriever.retrieve_for_claim(
-            claim.text,
-            claim.id,
-            top_k=settings.MAX_EVIDENCE_PER_CLAIM,
-        )
-        all_evidence.extend(evidence)
 
     state.evidence_chunks = all_evidence
     logger.info(f"Retrieved {len(all_evidence)} evidence chunks")
@@ -253,15 +273,17 @@ async def step_classify_evidence(state: PipelineState) -> PipelineState:
         "Classifying evidence...",
     )
 
-    classified = []
-    for claim in state.claims:
-        claim_evidence = [
-            e for e in state.evidence_chunks if e.claim_id == claim.id
-        ]
-        if claim_evidence:
-            classified_evidence = classify_evidence(claim, claim_evidence)
-            classified.extend(classified_evidence)
+    def _classify_all():
+        classified = []
+        for claim in state.claims:
+            claim_evidence = [
+                e for e in state.evidence_chunks if e.claim_id == claim.id
+            ]
+            if claim_evidence:
+                classified.extend(classify_evidence(claim, claim_evidence))
+        return classified
 
+    classified = await asyncio.to_thread(_classify_all)
     state.evidence_chunks = classified
     logger.info(f"Classified {len(classified)} evidence chunks")
     return state

@@ -24,7 +24,10 @@ class EmbeddingService:
             logger.info(f"Attempting to load embedding model: {settings.EMBEDDING_MODEL}")
             try:
                 from sentence_transformers import SentenceTransformer
-                EmbeddingService._model = SentenceTransformer(settings.EMBEDDING_MODEL)
+                try:
+                    EmbeddingService._model = SentenceTransformer(settings.EMBEDDING_MODEL, local_files_only=True)
+                except Exception:
+                    EmbeddingService._model = SentenceTransformer(settings.EMBEDDING_MODEL)
                 EmbeddingService._is_fallback = False
                 logger.info("SentenceTransformer model loaded successfully")
             except Exception as e:

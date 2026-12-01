@@ -20,6 +20,10 @@ logger = get_logger(__name__)
 BLOCKED_SCHEMES = {"file", "ftp", "data", "javascript", "gopher", "mailto", "ssh"}
 MAX_CONTENT_BYTES = 5 * 1024 * 1024  # 5 MB limit to prevent zip bombs/OOM
 
+# In-memory caches for DNS safety and robots.txt to avoid repeated blocking lookups
+_dns_safety_cache: dict[str, bool] = {}
+_robots_cache: dict[str, Optional[RobotFileParser]] = {}
+
 # Common Paywall / Access Denied Indicators
 PAYWALL_INDICATORS = [
     "subscribe to read",
@@ -65,6 +69,9 @@ def is_safe_url(url: str) -> bool:
         if hostname.lower() in ("localhost", "127.0.0.1", "::1"):
             return False
 
+        if hostname.lower() in _dns_safety_cache:
+            return _dns_safety_cache[hostname.lower()]
+
         # Resolve hostname to IPv4/IPv6 and check for private networks
         try:
             addr_info = socket.getaddrinfo(hostname, None)
@@ -72,31 +79,43 @@ def is_safe_url(url: str) -> bool:
                 ip_addr = item[4][0]
                 if is_private_ip(ip_addr):
                     logger.warning(f"SSRF defense: Blocked private IP {ip_addr} for {hostname}")
+                    _dns_safety_cache[hostname.lower()] = False
                     return False
         except socket.gaierror:
             # If DNS cannot be resolved, reject URL
             logger.warning(f"Could not resolve host: {hostname}")
+            _dns_safety_cache[hostname.lower()] = False
             return False
 
+        _dns_safety_cache[hostname.lower()] = True
         return True
     except Exception as e:
         logger.error(f"URL validation error: {e}")
         return False
 
 
-def can_fetch_robots(url: str, user_agent: str = "VeriTraceBot/1.0") -> bool:
-    """Respect robots.txt when publicly scraping articles."""
+async def can_fetch_robots(url: str, user_agent: str = "VeriTraceBot/1.0") -> bool:
+    """Respect robots.txt asynchronously with domain caching and fast timeout."""
     try:
         parsed = urlparse(url)
+        netloc = parsed.netloc.lower()
+        if netloc in _robots_cache:
+            rp = _robots_cache[netloc]
+            return True if rp is None else rp.can_fetch(user_agent, url)
+
         robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
         rp = RobotFileParser()
-        rp.set_url(robots_url)
         try:
-            rp.read()
-            return rp.can_fetch(user_agent, url)
+            async with httpx.AsyncClient(timeout=1.5, follow_redirects=True) as client:
+                resp = await client.get(robots_url)
+                if resp.status_code == 200 and resp.text:
+                    rp.parse(resp.text.splitlines())
+                    _robots_cache[netloc] = rp
+                    return rp.can_fetch(user_agent, url)
         except Exception:
-            # If robots.txt cannot be read or doesn't exist, proceed politely
-            return True
+            pass
+        _robots_cache[netloc] = None
+        return True
     except Exception:
         return True
 
@@ -135,16 +154,16 @@ async def try_playwright_extraction(url: str) -> Optional[str]:
         return None
 
 
-async def extract_from_url(url: str) -> Optional[SourceArticle]:
+async def extract_from_url(url: str, use_playwright_fallback: bool = True) -> Optional[SourceArticle]:
     """
     Safely extract article title, body, author, publisher, date, canonical URL,
-    and metadata links using Trafilatura with BeautifulSoup & Playwright fallbacks.
+    and metadata links using Trafilatura with BeautifulSoup & optional Playwright fallbacks.
     """
     if not is_safe_url(url):
         logger.warning(f"Blocked unsafe URL: {url}")
         return None
 
-    if not can_fetch_robots(url):
+    if not await can_fetch_robots(url):
         logger.warning(f"Robots.txt disallows scraping for {url}")
         return None
 
@@ -156,9 +175,10 @@ async def extract_from_url(url: str) -> Optional[SourceArticle]:
         "Accept-Language": "en-US,en;q=0.5",
     }
 
-    # Fetch with HTTPX enforcing redirect validation and content-size limit
+    # Fetch with HTTPX enforcing fast timeout, redirect validation and content-size limit
     try:
-        async with httpx.AsyncClient(timeout=15.0, follow_redirects=True, max_redirects=5) as client:
+        timeout = httpx.Timeout(float(settings.REQUEST_TIMEOUT), connect=3.0)
+        async with httpx.AsyncClient(timeout=timeout, follow_redirects=True, max_redirects=5) as client:
             resp = await client.get(url, headers=headers)
             # Re-check canonical/redirected URL for SSRF
             if not is_safe_url(str(resp.url)):
@@ -173,14 +193,17 @@ async def extract_from_url(url: str) -> Optional[SourceArticle]:
 
             raw_html = resp.text
     except Exception as e:
-        logger.warning(f"HTTPX fetch failed for {url}: {e}. Trying Playwright...")
-        raw_html = await try_playwright_extraction(url) or ""
+        if use_playwright_fallback:
+            logger.warning(f"HTTPX fetch failed for {url}: {e}. Trying Playwright...")
+            raw_html = await try_playwright_extraction(url) or ""
+        else:
+            logger.debug(f"HTTPX fetch failed for {url}: {e}")
 
     if not raw_html:
         logger.warning(f"Failed to fetch content from: {url}")
         return None
 
-    # Step 1: Trafilatura Extraction (Primary)
+    # Step 1: Single-pass Trafilatura Extraction (Primary)
     article_text = ""
     title = ""
     author = ""
@@ -189,92 +212,62 @@ async def extract_from_url(url: str) -> Optional[SourceArticle]:
 
     try:
         import trafilatura
-        extracted = trafilatura.extract(
+        doc = trafilatura.bare_extraction(
             raw_html,
             url=canonical_url,
             include_comments=False,
             include_tables=True,
-            output_format="txt",
             favor_recall=True,
+            as_dict=True,
         )
-        if extracted:
-            article_text = extracted.strip()
-
-        # Extract metadata via Trafilatura XML
-        meta_xml = trafilatura.extract(raw_html, output_format="xml", url=canonical_url)
-        if meta_xml:
-            m_soup = BeautifulSoup(meta_xml, "xml")
-            if m_soup.find("title"):
-                title = m_soup.find("title").get_text(strip=True)
-            if m_soup.find("author"):
-                author = m_soup.find("author").get_text(strip=True)
-            if m_soup.find("date"):
-                publish_date = m_soup.find("date").get_text(strip=True)
+        if isinstance(doc, dict):
+            article_text = (doc.get("text") or "").strip()
+            title = (doc.get("title") or "").strip()
+            author = (doc.get("author") or "").strip()
+            publish_date = (doc.get("date") or "").strip()
     except Exception as e:
         logger.debug(f"Trafilatura extraction exception: {e}")
 
-    # Step 2: BeautifulSoup Fallback & Metadata Extraction
-    soup = BeautifulSoup(raw_html, "html.parser")
+    # Step 2: BeautifulSoup Fallback only if text or title is missing
+    if not article_text or len(article_text) < 150 or not title:
+        soup = BeautifulSoup(raw_html, "html.parser")
 
-    # Extract Outbound Source Links
-    source_links: List[str] = []
-    for a_tag in soup.find_all("a", href=True):
-        href = a_tag["href"]
-        full_href = urljoin(canonical_url, href)
-        if full_href.startswith("http") and urlparse(full_href).netloc != urlparse(canonical_url).netloc:
-            if full_href not in source_links:
-                source_links.append(full_href)
+        canon_link = soup.find("link", rel="canonical")
+        if canon_link and canon_link.get("href"):
+            canonical_url = urljoin(canonical_url, canon_link["href"])
 
-    # Find Canonical URL
-    canon_link = soup.find("link", rel="canonical")
-    if canon_link and canon_link.get("href"):
-        canonical_url = urljoin(canonical_url, canon_link["href"])
+        if not title:
+            og_title = soup.find("meta", property="og:title")
+            twitter_title = soup.find("meta", property="twitter:title")
+            if og_title and og_title.get("content"):
+                title = og_title["content"].strip()
+            elif twitter_title and twitter_title.get("content"):
+                title = twitter_title["content"].strip()
+            elif soup.title:
+                title = soup.title.get_text(strip=True)
 
-    # Fallback title
-    if not title:
-        og_title = soup.find("meta", property="og:title")
-        twitter_title = soup.find("meta", property="twitter:title")
-        if og_title and og_title.get("content"):
-            title = og_title["content"].strip()
-        elif twitter_title and twitter_title.get("content"):
-            title = twitter_title["content"].strip()
-        elif soup.title:
-            title = soup.title.get_text(strip=True)
+        if not author:
+            for meta in soup.find_all("meta"):
+                name = (meta.get("name", "") or meta.get("property", "")).lower()
+                if "author" in name and meta.get("content"):
+                    author = meta["content"].strip()
+                    break
 
-    # Fallback author
-    if not author:
-        for meta in soup.find_all("meta"):
-            name = (meta.get("name", "") or meta.get("property", "")).lower()
-            if "author" in name and meta.get("content"):
-                author = meta["content"].strip()
-                break
+        if not publish_date:
+            for meta in soup.find_all("meta"):
+                name = (meta.get("name", "") or meta.get("property", "")).lower()
+                if any(k in name for k in ("date", "published", "time")) and meta.get("content"):
+                    publish_date = meta["content"].strip()
+                    break
 
-    # Fallback date
-    if not publish_date:
-        for meta in soup.find_all("meta"):
-            name = (meta.get("name", "") or meta.get("property", "")).lower()
-            if any(k in name for k in ("date", "published", "time")) and meta.get("content"):
-                publish_date = meta["content"].strip()
-                break
-
-    # Fallback body extraction with BeautifulSoup if Trafilatura was too short
-    if not article_text or len(article_text) < 150:
-        paragraphs = [p.get_text(strip=True) for p in soup.find_all("p")]
-        body_candidate = "\n\n".join(p for p in paragraphs if len(p) > 30)
-        if len(body_candidate) > len(article_text):
-            article_text = body_candidate
+        if not article_text or len(article_text) < 150:
+            paragraphs = [p.get_text(strip=True) for p in soup.find_all("p")]
+            body_candidate = "\n\n".join(p for p in paragraphs if len(p) > 30)
+            if len(body_candidate) > len(article_text):
+                article_text = body_candidate
 
     # Check for Paywall or Access Restriction
     is_gated = detect_paywall(raw_html, article_text)
-
-    # Structured metadata dictionary
-    metadata = {
-        "canonical_url": canonical_url,
-        "is_paywalled": is_gated,
-        "outbound_source_links": source_links[:20],
-        "character_count": len(article_text),
-    }
-
     if is_gated and len(article_text) < 200:
         logger.warning(f"Paywall or gate detected on {canonical_url}. Returning partial text with paywall warning.")
 

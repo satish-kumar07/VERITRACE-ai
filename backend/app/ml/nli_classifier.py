@@ -32,7 +32,10 @@ class NLIClassifier:
             logger.info(f"Attempting to load NLI model: {settings.NLI_MODEL}")
             try:
                 from sentence_transformers import CrossEncoder
-                NLIClassifier._model = CrossEncoder(settings.NLI_MODEL)
+                try:
+                    NLIClassifier._model = CrossEncoder(settings.NLI_MODEL, local_files_only=True)
+                except Exception:
+                    NLIClassifier._model = CrossEncoder(settings.NLI_MODEL)
                 NLIClassifier._is_fallback = False
                 logger.info("NLI CrossEncoder loaded successfully")
             except Exception as e:

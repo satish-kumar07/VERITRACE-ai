@@ -1,4 +1,5 @@
 """Evidence analysis agent - calibrated confidence scores and rigorous significance weighting."""
+import re
 from typing import List, Tuple
 from app.core.logging import get_logger
 from app.ml.nli_classifier import NLIClassifier
@@ -11,14 +12,35 @@ from app.core.config import settings
 logger = get_logger(__name__)
 
 
+def _focus_premise(chunk_text: str, claim_text: str, max_sentences: int = 2) -> str:
+    """Select the most claim-relevant 1-2 sentences from a longer chunk for NLI accuracy."""
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+", chunk_text.strip()) if len(s.strip()) > 15]
+    if len(sentences) <= max_sentences:
+        return chunk_text
+
+    claim_tokens = {w.lower() for w in re.findall(r"[A-Za-z0-9-]+", claim_text) if len(w) > 2}
+    if not claim_tokens:
+        return " ".join(sentences[:max_sentences])
+
+    scored = []
+    for idx, sent in enumerate(sentences):
+        s_tokens = {w.lower() for w in re.findall(r"[A-Za-z0-9-]+", sent) if len(w) > 2}
+        overlap = len(claim_tokens & s_tokens)
+        scored.append((overlap, -idx, idx, sent))
+
+    scored.sort(reverse=True)
+    top_indices = sorted(item[2] for item in scored[:max_sentences])
+    return " ".join(sentences[i] for i in top_indices)
+
+
 def classify_evidence(claim: AtomicClaim, evidence_chunks: List[EvidenceChunk]) -> List[EvidenceChunk]:
-    """Classify evidence using NLI model."""
+    """Classify evidence using NLI model with focused premise extraction for long passages."""
     if not evidence_chunks:
         return []
 
     nli = NLIClassifier.get_instance()
-    pairs = [(chunk.text, claim.text) for chunk in evidence_chunks]
-    results = nli.classify_batch(pairs)
+    focused_pairs = [(_focus_premise(chunk.text, claim.text), claim.text) for chunk in evidence_chunks]
+    results = nli.classify_batch(focused_pairs)
 
     classified = []
     for chunk, (label, confidence) in zip(evidence_chunks, results):
@@ -72,23 +94,41 @@ def compute_verdict(
         confidence = 0.0
         reasoning_parts.append("Zero corroborating or refuting external sources could be retrieved.")
     else:
-        # Calibrate verdict logic
-        if contradict_strength >= 0.55 and unique_con_sources >= 2:
+        # Calibrate verdict logic by weighing supporting vs contradicting sources
+        if (
+            contradict_strength >= 0.55
+            and unique_con_sources >= 2
+            and (unique_sup_sources == 0 or (unique_con_sources > unique_sup_sources and contradict_strength >= support_strength))
+        ):
             verdict = Verdict.FALSE
             confidence = min(0.70 + 0.10 * unique_con_sources, 0.96)
             reasoning_parts.append(f"Directly refuted by {unique_con_sources} independent sources.")
-        elif contradict_strength >= 0.40 and unique_con_sources >= 1:
-            verdict = Verdict.MOSTLY_FALSE
-            confidence = min(0.65 + 0.08 * unique_con_sources, 0.88)
-            reasoning_parts.append(f"Contradicting evidence strongly refutes the central premise.")
-        elif support_strength >= 0.55 and unique_sup_sources >= 2 and len(contradicting) == 0:
+        elif (
+            support_strength >= 0.55
+            and unique_sup_sources >= 2
+            and len(contradicting) == 0
+        ):
             verdict = Verdict.TRUE
             confidence = min(0.70 + 0.10 * unique_sup_sources, 0.95)
             reasoning_parts.append(f"Independently verified across {unique_sup_sources} verified sources.")
-        elif support_strength >= 0.40 and unique_sup_sources >= 1 and len(contradicting) <= 1:
+        elif (
+            support_strength >= 0.45
+            and unique_sup_sources >= 1
+            and (unique_sup_sources > unique_con_sources or (unique_sup_sources == unique_con_sources and support_strength > contradict_strength + 0.10))
+        ):
             verdict = Verdict.MOSTLY_TRUE
-            confidence = min(0.60 + 0.08 * unique_sup_sources, 0.85)
-            reasoning_parts.append("Evidence largely confirms the core assertion with minimal ambiguity.")
+            confidence = min(0.65 + 0.08 * unique_sup_sources, 0.90)
+            reasoning_parts.append(
+                f"Confirmed by {unique_sup_sources} independent source(s) ({len(supporting)} supporting vs {len(contradicting)} contradicting passages)."
+            )
+        elif (
+            contradict_strength >= 0.45
+            and unique_con_sources >= 1
+            and (unique_con_sources > unique_sup_sources or (unique_con_sources == unique_sup_sources and contradict_strength > support_strength + 0.10))
+        ):
+            verdict = Verdict.MOSTLY_FALSE
+            confidence = min(0.65 + 0.08 * unique_con_sources, 0.88)
+            reasoning_parts.append("Contradicting evidence strongly refutes the central premise.")
         elif support_strength > 0.30 and contradict_strength > 0.25:
             verdict = Verdict.PARTIALLY_TRUE
             confidence = 0.65
@@ -150,12 +190,17 @@ def compute_overall_verdict(verifications: List[ClaimVerification]) -> Tuple[Ver
     if len(mostly_false) >= 1 and len(true_claims) == 0:
         return Verdict.MOSTLY_FALSE, 0.82
 
-    # Weighted numeric combination
-    total_val = sum(verdict_scores[v.verdict] * max(v.confidence, 0.2) for v in verifications)
-    total_weight = sum(max(v.confidence, 0.2) for v in verifications)
+    # If all claims are unverified, the overall verdict must be UNVERIFIED (not PARTIALLY_TRUE)
+    verified = [v for v in verifications if v.verdict != Verdict.UNVERIFIED]
+    if not verified:
+        return Verdict.UNVERIFIED, 0.0
+
+    # Weighted numeric combination across verified claims
+    total_val = sum(verdict_scores[v.verdict] * max(v.confidence, 0.2) for v in verified)
+    total_weight = sum(max(v.confidence, 0.2) for v in verified)
     composite = total_val / total_weight if total_weight > 0 else 0.5
 
-    mean_conf = sum(v.confidence for v in verifications) / len(verifications)
+    mean_conf = sum(v.confidence for v in verified) / len(verified)
 
     if composite >= 0.88:
         return Verdict.TRUE, mean_conf

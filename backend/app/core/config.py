@@ -26,15 +26,15 @@ class Settings(BaseSettings):
 
     # Search
     SEARCH_PROVIDER: str = "duckduckgo"
-    SEARCH_MAX_RESULTS: int = 10
+    SEARCH_MAX_RESULTS: int = 4
     SERPAPI_KEY: str = ""
 
     # Pipeline limits
-    MAX_CLAIMS_PER_ARTICLE: int = 20
-    MAX_SEARCH_QUERIES_PER_CLAIM: int = 5
-    MAX_EVIDENCE_PER_CLAIM: int = 20
+    MAX_CLAIMS_PER_ARTICLE: int = 8
+    MAX_SEARCH_QUERIES_PER_CLAIM: int = 2
+    MAX_EVIDENCE_PER_CLAIM: int = 8
     MAX_RESEARCH_LOOPS: int = 3
-    REQUEST_TIMEOUT: int = 30
+    REQUEST_TIMEOUT: int = 8
 
     # ML Models
     EMBEDDING_MODEL: str = "all-MiniLM-L6-v2"
